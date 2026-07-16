@@ -1,0 +1,2 @@
+This repository is a derived companion of the canonical loops/ book project.
+Edit runnable assets in loops/ and synchronize them with tools/sync_companion_repo.py.
