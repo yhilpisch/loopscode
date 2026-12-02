@@ -21,7 +21,7 @@ Run from the project root:
 (c) Dr. Yves J. Hilpisch
 AI-supported by various LLMs
 The Python Quants GmbH | https://tpq.io
-https://hilpisch.com | https://dyjh.com
+https://hilpisch.com | https://linktr.ee/dyjh
 """
 
 from __future__ import annotations

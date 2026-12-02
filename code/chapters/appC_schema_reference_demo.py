@@ -168,17 +168,17 @@ def representative_records() -> dict[str, Any]:
         take_profit=1.095,
         cycle=1,
     )
-    approval = ApprovalRecord(
-        candidate_id=candidate.candidate_id,
-        operator="book-reader",
-        approved_at="2027-01-15T08:05:00Z",
-    )
     order = PracticeOrder(
         candidate_id=candidate.candidate_id,
         instrument=candidate.instrument,
-        units=1,
+        units=candidate.units,
         stop_loss="1.08000",
         take_profit="1.09500",
+    )
+    approval = ApprovalRecord.for_order(
+        order,
+        operator="book-reader",
+        approved_at="2027-01-15T08:05:00Z",
     )
     outcome = AdjudicatedOutcome(
         outcome_id="heldout-001",

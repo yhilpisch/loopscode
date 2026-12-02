@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any
@@ -554,25 +555,24 @@ def recover_from_crash(state_path: str = STATE_FILE) -> dict[str, Any]:
 
 
 def main() -> None:
-    """Run three offline cycles and print the committed local state."""
-    stale = PersistentState()
-    stale.cleanup()
-    runner = LoopRunner()
-    summary = runner.run()
-    print("Chapter 29 - Bounded Local Analysis Loop")
-    print("=" * 64)
-    for cycle in summary["cycles"]:
-        print(
-            f"cycle={cycle['cycle']} phase={cycle['phase']} "
-            f"candidates={cycle['order_candidates_created']}"
-        )
-    print(json.dumps(summary["dashboard"], indent=2, sort_keys=True))
-    print("Boundary checks:")
-    for name, result in summary["boundary_checks"].items():
-        print(f"  {name}: {result}")
-    print("Recovery plan:")
-    print(json.dumps(recover_from_crash(), indent=2, sort_keys=True))
-    runner.state.cleanup()
+    """Run three offline cycles with isolated temporary demo state."""
+    with tempfile.TemporaryDirectory(prefix="ch29_demo_") as directory:
+        state_path = os.path.join(directory, STATE_FILE)
+        runner = LoopRunner(state=PersistentState(state_path))
+        summary = runner.run()
+        print("Chapter 29 - Bounded Local Analysis Loop")
+        print("=" * 64)
+        for cycle in summary["cycles"]:
+            print(
+                f"cycle={cycle['cycle']} phase={cycle['phase']} "
+                f"candidates={cycle['order_candidates_created']}"
+            )
+        print(json.dumps(summary["dashboard"], indent=2, sort_keys=True))
+        print("Boundary checks:")
+        for name, result in summary["boundary_checks"].items():
+            print(f"  {name}: {result}")
+        print("Recovery plan:")
+        print(json.dumps(recover_from_crash(state_path), indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":

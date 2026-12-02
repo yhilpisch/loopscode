@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
+from inspect import signature
 from typing import Any
 
 import numpy as np
@@ -469,13 +470,21 @@ def _half_life(resid: np.ndarray) -> float:
     return float(-np.log(2) / np.log(rho))
 
 
+def _adf_pvalue(series: np.ndarray) -> float:
+    """Return an ADF p-value with stable tuple semantics across versions."""
+    options: dict[str, Any] = {"autolag": "AIC"}
+    if "result_object" in signature(adfuller).parameters:
+        options["result_object"] = False
+    return float(adfuller(series, **options)[1])
+
+
 def _is_i1(series: np.ndarray, alpha: float = 0.05) -> bool:
     """Check: level nonstationary and first difference stationary."""
     if len(series) < 30 or np.std(series) < 1e-12:
         return False
     try:
-        level_p = float(adfuller(series, autolag="AIC")[1])
-        diff_p = float(adfuller(np.diff(series), autolag="AIC")[1])
+        level_p = _adf_pvalue(series)
+        diff_p = _adf_pvalue(np.diff(series))
     except ValueError:
         return False
     return level_p > alpha and diff_p < alpha

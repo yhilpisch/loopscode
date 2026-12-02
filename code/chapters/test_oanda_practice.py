@@ -6,6 +6,7 @@ import io
 import json
 import os
 import sys
+from dataclasses import replace
 
 import pytest
 
@@ -21,7 +22,13 @@ from oanda_practice import (  # noqa: E402
     PracticeOrder,
     validate_order,
 )
-from ch29_practice_order_demo import sanitize  # noqa: E402
+from ch29_practice_order_demo import (  # noqa: E402
+    ApprovalRecord,
+    extract_trade_id,
+    manual_candidate_id,
+    run_lifecycle,
+    sanitize,
+)
 
 
 class FakeResponse:
@@ -48,6 +55,14 @@ def _order() -> PracticeOrder:
         units=1,
         stop_loss="1.07000",
         take_profit="1.09000",
+    )
+
+
+def _approval(order: PracticeOrder) -> ApprovalRecord:
+    return ApprovalRecord.for_order(
+        order,
+        operator="test-operator",
+        approved_at="2027-01-15T08:05:00Z",
     )
 
 
@@ -168,3 +183,91 @@ def test_sanitizer_removes_account_and_user_identifiers() -> None:
         "requestID": "<REDACTED>",
         "userID": "<REDACTED>",
     }
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"instrument": "GBP_USD"},
+        {"units": -1},
+        {"stop_loss": "1.06000"},
+        {"take_profit": "1.10000"},
+    ],
+)
+def test_approval_rejects_order_payload_tampering(
+    changes, monkeypatch
+) -> None:
+    order = _order()
+    approval = _approval(order)
+    gateway = MockOandaPracticeClient()
+
+    def fail_submit(_order):
+        raise AssertionError("tampered order reached submission")
+
+    monkeypatch.setattr(gateway, "create_market_order", fail_submit)
+    with pytest.raises(ValueError, match="complete order payload"):
+        run_lifecycle(
+            gateway,
+            replace(order, **changes),
+            approval,
+            close_trade=False,
+        )
+
+
+def test_approval_requires_a_payload_binding(monkeypatch) -> None:
+    order = _order()
+    approval = ApprovalRecord(
+        candidate_id=order.candidate_id,
+        operator="test-operator",
+        approved_at="2027-01-15T08:05:00Z",
+    )
+    gateway = MockOandaPracticeClient()
+
+    def fail_submit(_order):
+        raise AssertionError("unbound order reached submission")
+
+    monkeypatch.setattr(gateway, "create_market_order", fail_submit)
+    with pytest.raises(ValueError, match="complete order payload"):
+        run_lifecycle(gateway, order, approval, close_trade=False)
+
+
+def test_manual_candidate_ids_are_side_sensitive_and_deterministic() -> None:
+    long_id = manual_candidate_id("EUR_USD", 100)
+    short_id = manual_candidate_id("EUR_USD", -100)
+    assert long_id != short_id
+    assert long_id == manual_candidate_id("EUR_USD", 100)
+    assert short_id == manual_candidate_id("EUR_USD", -100)
+
+
+@pytest.mark.parametrize("outcome", ["tradesReduced", "tradesClosed"])
+def test_extract_trade_id_handles_reduction_and_closure(outcome) -> None:
+    receipt = {
+        "orderFillTransaction": {
+            outcome: [{"tradeID": "trade-7", "units": "1"}]
+        }
+    }
+    assert extract_trade_id(receipt) == "trade-7"
+
+
+def test_submission_receipt_survives_post_submit_failure(tmp_path) -> None:
+    class FailingLookupGateway(MockOandaPracticeClient):
+        def transactions_since(self, transaction_id: str) -> dict:
+            raise RuntimeError("simulated post-submit lookup failure")
+
+    order = _order()
+    path = tmp_path / "practice-audit.json"
+    with pytest.raises(RuntimeError, match="post-submit lookup failure"):
+        run_lifecycle(
+            FailingLookupGateway(),
+            order,
+            _approval(order),
+            close_trade=False,
+            audit_path=str(path),
+        )
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    fill = payload["order_receipt"]["orderFillTransaction"]
+    assert fill["tradeOpened"]["units"] == "1"
+    assert payload["order"]["units"] == 1
+    assert payload["approval"]["order_payload_hash"]
+    assert "fill_confirmation" not in payload

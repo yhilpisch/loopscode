@@ -14,6 +14,7 @@ if HERE not in sys.path:
 from ch26_analytical_core import AnalyticalSignal  # noqa: E402
 from ch27_llm_workflow import ReviewState  # noqa: E402
 from ch28_testing_program import Verdict  # noqa: E402
+import ch29_autonomous_loop as autonomous_loop  # noqa: E402
 from ch29_autonomous_loop import (  # noqa: E402
     AlertManager,
     CycleRecord,
@@ -154,3 +155,47 @@ def test_runner_reports_boundary_properties(tmp_path, monkeypatch) -> None:
     )
     summary = runner.run()
     assert all(summary["boundary_checks"].values())
+
+
+def test_main_isolates_demo_state_and_preserves_default_files(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    state = PersistentState()
+    state.add_cycle(CycleRecord(7, "done", "2027-01-22T12:00:00Z", 2))
+    candidate = OrderCandidateDesk().create(_signal(), 1.08, cycle=7)
+    assert candidate is not None
+    state.add_candidate(candidate)
+
+    default_path = tmp_path / autonomous_loop.STATE_FILE
+    temporary_path = tmp_path / f"{autonomous_loop.STATE_FILE}.tmp"
+    default_bytes = default_path.read_bytes()
+    temporary_bytes = b'{"interrupted": true}\n'
+    temporary_path.write_bytes(temporary_bytes)
+
+    demo_directories: list[str] = []
+    real_temporary_directory = autonomous_loop.tempfile.TemporaryDirectory
+
+    def tracked_temporary_directory(*args, **kwargs):
+        directory = real_temporary_directory(*args, **kwargs)
+        demo_directories.append(directory.name)
+        return directory
+
+    monkeypatch.setattr(
+        autonomous_loop.tempfile,
+        "TemporaryDirectory",
+        tracked_temporary_directory,
+    )
+    monkeypatch.setattr(
+        LoopRunner, "_reliability_stop", staticmethod(lambda: False)
+    )
+
+    autonomous_loop.main()
+
+    output = capsys.readouterr().out
+    assert "cycle=3 phase=done" in output
+    assert default_path.read_bytes() == default_bytes
+    assert temporary_path.read_bytes() == temporary_bytes
+    assert len(demo_directories) == 1
+    assert demo_directories[0] != str(tmp_path)
+    assert not os.path.exists(demo_directories[0])
